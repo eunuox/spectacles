@@ -68,7 +68,10 @@ final class ExecuteAnalysisAction
                 foreach ($result['risk_assessments'] as $risk) {
                     $index = $risk['requirement_index'];
 
-                    if ($index !== null && !array_key_exists($index, $requirements)) {
+                    if (
+                        $index !== null &&
+                        !array_key_exists($index, $requirements)
+                    ) {
                         throw ValidationException::withMessages([
                             'risk_assessments' =>
                                 "Risk references invalid requirement index: {$index}.",
@@ -80,7 +83,7 @@ final class ExecuteAnalysisAction
                             level: RiskLevel::from($risk['level']),
                             score: $risk['score'],
                             explanation: $risk['explanation'],
-                            mitigation: $risk['mitigation'],
+                            mitigation: $risk['mitigation'] ?? null,
                         )
                     );
 
@@ -96,9 +99,24 @@ final class ExecuteAnalysisAction
                 }
 
                 foreach ($result['clarification_questions'] as $question) {
+                    $index = $question['requirement_index'];
+
+                    if (
+                        $index !== null &&
+                        !array_key_exists($index, $requirements)
+                    ) {
+                        throw ValidationException::withMessages([
+                            'clarification_questions' =>
+                                "Clarification question references invalid requirement index: {$index}.",
+                        ]);
+                    }
+
                     $analysis->clarificationQuestions()->create([
+                        'requirement_id' => $index !== null
+                            ? $requirements[$index]->id
+                            : null,
                         'question' => $question['question'],
-                        'rationale' => $question['rationale'],
+                        'rationale' => $question['rationale'] ?? null,
                         'priority' => $question['priority'],
                     ]);
                 }
@@ -253,6 +271,18 @@ final class ExecuteAnalysisAction
         foreach ($result['clarification_questions'] as $index => $question) {
             if (
                 !is_array($question) ||
+                !array_key_exists('requirement_index', $question) ||
+                !(
+                    $question['requirement_index'] === null ||
+                    (
+                        is_int($question['requirement_index']) &&
+                        $question['requirement_index'] >= 0 &&
+                        array_key_exists(
+                            $question['requirement_index'],
+                            $result['requirements']
+                        )
+                    )
+                ) ||
                 !isset($question['question']) ||
                 !is_string($question['question']) ||
                 trim($question['question']) === '' ||
