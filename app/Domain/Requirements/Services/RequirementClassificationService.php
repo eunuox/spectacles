@@ -1,0 +1,31 @@
+<?php
+
+namespace App\Domain\Requirements\Services;
+
+use App\Application\DTOs\Analysis\AnalysisInputData;
+use App\Infrastructure\AI\Contracts\LLMClientInterface;
+use App\Infrastructure\AI\Prompts\RequirementAnalysisPrompt;
+use App\Infrastructure\AI\Providers\AdaptionLabs\AdaptionLabsResponseParser;
+
+final class RequirementClassificationService
+{
+    public function __construct(
+        private readonly LLMClientInterface $client,
+        private readonly RequirementAnalysisPrompt $prompt,
+        private readonly AdaptionLabsResponseParser $parser,
+    ) {}
+
+    public function analyse(AnalysisInputData $input): array
+    {
+        $response = $this->client->generate(
+            instructions: $this->prompt->instructions(),
+            input: $input->sourceRequest,
+            options: [
+                'max_output_tokens' => 4000,
+                'temperature' => 0.2,
+            ],
+        );
+
+        return $this->parser->extractJson($response);
+    }
+}
