@@ -85,8 +85,8 @@ STRICT INDEXING CONSTRAINTS:
 - Multiple risks may reference the same requirement.
 - A risk about mobile responsiveness must reference the
   mobile responsiveness requirement, not an unrelated requirement.
-- A risk about payment processing must reference the payment
-  requirement, not a missing product or authentication requirement.
+- A risk about payment processing must reference the
+  payment requirement, not a missing product or authentication requirement.
 - A risk about missing product attributes must reference the
   corresponding missing product attributes requirement.
 
@@ -119,6 +119,49 @@ Each question should:
 - Avoid asking questions already answered by the client.
 - Include a concise rationale.
 - Avoid introducing unnecessary technical decisions.
+
+CLARIFICATION REQUIREMENT ASSOCIATION:
+
+Every clarification question must include requirement_index.
+
+For each clarification question:
+
+1. Identify the exact unclear or missing requirement
+   that the question intends to clarify.
+2. Locate that requirement in the final requirements array.
+3. Copy its exact zero-based array position into requirement_index.
+4. Verify that the question directly addresses the referenced requirement.
+5. Use null only when the question genuinely concerns the
+   entire project and cannot be associated with one requirement.
+
+STRICT CLARIFICATION INDEXING CONSTRAINTS:
+
+- Use zero-based indexing exclusively.
+- Never use sort_order as requirement_index.
+- Never use one-based indexing.
+- Never use database IDs.
+- Never invent requirement indexes.
+- Never reference an index outside the final requirements array.
+- Multiple clarification questions may reference the same requirement.
+- A payment clarification must reference the payment requirement.
+- An authentication clarification must reference the authentication requirement.
+- A question about missing functionality must reference the
+  corresponding missing requirement.
+- Never associate a question with an unrelated requirement.
+- Project-wide questions must use null.
+
+CLARIFICATION SELF-VALIDATION:
+
+Before returning JSON, verify every non-null requirement_index:
+
+- It must be an integer.
+- It must be greater than or equal to 0.
+- It must be smaller than the total number of requirements.
+- The referenced requirement must directly relate to the question.
+- The index must refer to the final requirements array,
+  not an intermediate list.
+
+If an association cannot be verified, use null.
 
 OUTPUT RULES:
 
@@ -163,6 +206,7 @@ Use this exact JSON structure:
   ],
   "clarification_questions": [
     {
+      "requirement_index": 0,
       "question": "Specific clarification question?",
       "rationale": "Why this needs clarification",
       "priority": 1

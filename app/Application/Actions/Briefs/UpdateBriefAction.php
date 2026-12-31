@@ -11,7 +11,10 @@ final class UpdateBriefAction
     {
         return DB::transaction(function () use ($brief, $content) {
             $brief->update([
-                'content' => $content,
+                'content' => array_replace_recursive(
+                    $brief->content ?? [],
+                    $content
+                ),
                 'version' => $brief->version + 1,
             ]);
 
