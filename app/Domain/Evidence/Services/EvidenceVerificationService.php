@@ -17,9 +17,9 @@ final class EvidenceVerificationService
             );
         }
 
-        if (!str_contains($sourceRequest, $evidence->sourcePhrase)) {
+        if (! str_contains($sourceRequest, $evidence->sourcePhrase)) {
             throw new EvidenceVerificationException(
-                'Evidence phrase does not exist in the original request.'
+                'Evidence phrase does not exist verbatim in the original request.'
             );
         }
 

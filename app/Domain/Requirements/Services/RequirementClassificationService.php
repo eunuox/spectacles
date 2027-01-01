@@ -2,6 +2,7 @@
 
 namespace App\Domain\Requirements\Services;
 
+use App\Exceptions\InvalidAIResponseException;
 use App\Application\DTOs\Analysis\AnalysisInputData;
 use App\Infrastructure\AI\Contracts\LLMClientInterface;
 use App\Infrastructure\AI\Prompts\RequirementAnalysisPrompt;
@@ -25,6 +26,14 @@ final class RequirementClassificationService
                 'temperature' => 0.2,
             ],
         );
+
+        $finishReason = $this->parser->extractFinishReason($response);
+
+        if ($finishReason === 'length') {
+            throw new InvalidAIResponseException(
+                'AI analysis response was truncated because the output token limit was reached.'
+            );
+        }
 
         return $this->parser->extractJson($response);
     }

@@ -11,7 +11,7 @@ final class UpdateBriefAction
     {
         return DB::transaction(function () use ($brief, $content) {
             $brief->update([
-                'content' => array_replace_recursive(
+                'content' => $this->mergeContent(
                     $brief->content ?? [],
                     $content
                 ),
@@ -20,5 +20,27 @@ final class UpdateBriefAction
 
             return $brief->refresh();
         });
+    }
+
+    private function mergeContent(array $existing, array $incoming): array
+    {
+        foreach ($incoming as $key => $value) {
+            if (
+                is_array($value) &&
+                isset($existing[$key]) &&
+                is_array($existing[$key]) &&
+                !array_is_list($value) &&
+                !array_is_list($existing[$key])
+            ) {
+                $existing[$key] = $this->mergeContent(
+                    $existing[$key],
+                    $value
+                );
+            } else {
+                $existing[$key] = $value;
+            }
+        }
+
+        return $existing;
     }
 }
