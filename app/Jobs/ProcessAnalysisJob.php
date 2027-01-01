@@ -19,7 +19,7 @@ final class ProcessAnalysisJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 180;
+    public int $timeout = 210;
 
     public function __construct(
         public readonly int $analysisId,

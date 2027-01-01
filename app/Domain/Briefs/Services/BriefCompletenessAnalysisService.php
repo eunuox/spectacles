@@ -201,6 +201,7 @@ final class BriefCompletenessAnalysisService
 
         // Question coverage.
         $linkedQuestionRequirementIds = $questions
+            ->where('status', 'open')
             ->whereNotNull('requirement_id')
             ->pluck('requirement_id')
             ->unique()
@@ -266,8 +267,18 @@ final class BriefCompletenessAnalysisService
 
         $represented = [];
 
-        foreach ($traceability as $ids) {
-            if (!is_array($ids)) {
+        foreach ($traceability as $path => $ids) {
+            if (
+                !is_string($path) ||
+                !is_array($ids) ||
+                $ids === []
+            ) {
+                continue;
+            }
+
+            $statement = data_get($content, $path);
+
+            if (!is_string($statement) || trim($statement) === '') {
                 continue;
             }
 

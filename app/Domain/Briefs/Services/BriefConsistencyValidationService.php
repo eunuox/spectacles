@@ -7,11 +7,6 @@ use App\Models\Requirement;
 
 final class BriefConsistencyValidationService
 {
-    private const CONFIRMED_PATH_PREFIXES = [
-        'scope.in_scope.',
-        'functional_requirements.',
-    ];
-
     public function validate(Brief $brief): array
     {
         $content = is_array($brief->content)
@@ -42,7 +37,18 @@ final class BriefConsistencyValidationService
         $pathsByRequirement = [];
 
         foreach ($traceability as $path => $ids) {
-            if (!is_string($path) || !is_array($ids)) {
+            if (
+                !is_string($path) ||
+                !is_array($ids) ||
+                $ids === [] ||
+                count($ids) !== count(array_unique($ids))
+            ) {
+                continue;
+            }
+
+            $statement = data_get($content, $path);
+
+            if (!is_string($statement) || trim($statement) === '') {
                 continue;
             }
 
@@ -171,14 +177,16 @@ final class BriefConsistencyValidationService
     ): bool {
         $description = trim($requirement->description);
 
+        $normalize = static fn (string $value): string =>
+            mb_strtolower(
+                preg_replace('/\\s+/u', ' ', trim($value)) ?? trim($value)
+            );
+
         foreach ($content['unresolved_requirements'] ?? [] as $item) {
             if (
                 is_string($item) &&
                 $description !== '' &&
-                str_contains(
-                    mb_strtolower($item),
-                    mb_strtolower($description)
-                )
+                str_contains($normalize($item), $normalize($description))
             ) {
                 return true;
             }
