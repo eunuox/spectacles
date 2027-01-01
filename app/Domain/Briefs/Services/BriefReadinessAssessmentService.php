@@ -13,6 +13,9 @@ final class BriefReadinessAssessmentService
         private readonly BriefCompletenessAnalysisService $completenessAnalyzer,
     ) {}
 
+    /**
+     * Backward-compatible assessment entry point.
+     */
     public function assess(Brief $brief): array
     {
         $quality = $this->qualityValidator->validate($brief);
@@ -20,6 +23,23 @@ final class BriefReadinessAssessmentService
         $consistency = $this->consistencyValidator->validate($brief);
         $completeness = $this->completenessAnalyzer->analyze($brief);
 
+        return $this->assessFromResults(
+            $quality,
+            $traceability,
+            $consistency,
+            $completeness,
+        );
+    }
+
+    /**
+     * Calculate readiness from existing assessment results.
+     */
+    public function assessFromResults(
+        array $quality,
+        array $traceability,
+        array $consistency,
+        array $completeness,
+    ): array {
         $issues = [
             ...($quality['issues'] ?? []),
             ...($consistency['issues'] ?? []),
@@ -43,12 +63,12 @@ final class BriefReadinessAssessmentService
         $score = max(
             0,
             100
-            - ($criticalIssues * 25)
-            - ($highIssues * 15)
-            - ($mediumIssues * 5)
-            - ($criticalWarnings * 10)
-            - ($highWarnings * 7)
-            - ($mediumWarnings * 3)
+                - ($criticalIssues * 25)
+                - ($highIssues * 15)
+                - ($mediumIssues * 5)
+                - ($criticalWarnings * 10)
+                - ($highWarnings * 7)
+                - ($mediumWarnings * 3)
         );
 
         $hasCriticalIssues = $criticalIssues > 0;
@@ -133,8 +153,10 @@ final class BriefReadinessAssessmentService
     private function countSeverity(array $items, string $severity): int
     {
         return collect($items)
-            ->filter(fn (array $item) =>
-                ($item['severity'] ?? null) === $severity
+            ->filter(
+                fn ($item) =>
+                    is_array($item) &&
+                    ($item['severity'] ?? null) === $severity
             )
             ->count();
     }

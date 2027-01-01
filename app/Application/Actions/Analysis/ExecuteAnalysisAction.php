@@ -9,6 +9,7 @@ use App\Domain\Evidence\Services\EvidenceVerificationService;
 use App\Domain\Requirements\Services\RequirementClassificationService;
 use App\Domain\Risk\Enums\RiskLevel;
 use App\Domain\Risk\Services\RequirementRiskAssessmentService;
+use App\Exceptions\EvidenceVerificationException;
 use App\Models\Analysis;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -69,6 +70,7 @@ final class ExecuteAnalysisAction
 
                     /*
                      * Verify the requirement-level source phrase.
+                     * Fabricated evidence must fail the analysis.
                      */
                     $sourcePhrase = $item['source_phrase'];
 
@@ -82,7 +84,9 @@ final class ExecuteAnalysisAction
                             );
 
                         if (! $sourcePhraseVerified) {
-                            $sourcePhrase = null;
+                            throw new EvidenceVerificationException(
+                                "Unverified source phrase for requirement: {$item['description']}"
+                            );
                         }
                     }
 

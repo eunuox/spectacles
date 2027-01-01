@@ -21,16 +21,27 @@ final class ValidateBriefAction
 
     public function execute(Brief $brief): array
     {
+        $quality = $this->validator->validate($brief);
+
+        $traceability = $this->traceabilityService->generate($brief);
+
+        $consistency = $this->consistencyValidator->validate($brief);
+
+        $completeness = $this->completenessAnalyzer->analyze($brief);
+
+        $readiness = $this->readinessAssessor->assessFromResults(
+            $quality,
+            $traceability,
+            $consistency,
+            $completeness,
+        );
+
         return [
-            ...$this->validator->validate($brief),
-
-            'traceability' => $this->traceabilityService->generate($brief),
-
-            'consistency' => $this->consistencyValidator->validate($brief),
-
-            'completeness' => $this->completenessAnalyzer->analyze($brief),
-
-            'readiness' => $this->readinessAssessor->assess($brief),
+            ...$quality,
+            'traceability' => $traceability,
+            'consistency' => $consistency,
+            'completeness' => $completeness,
+            'readiness' => $readiness,
         ];
     }
 }

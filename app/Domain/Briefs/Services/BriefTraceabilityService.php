@@ -56,13 +56,13 @@ final class BriefTraceabilityService
                 $verifiedEvidence = array_values(array_filter(
                     $evidence,
                     fn (string $phrase) =>
-                        str_contains($sourceRequest, $phrase)
+                        $this->containsEvidence($sourceRequest, $phrase)
                 ));
 
                 $invalidEvidence = array_values(array_filter(
                     $evidence,
                     fn (string $phrase) =>
-                        !str_contains($sourceRequest, $phrase)
+                        !$this->containsEvidence($sourceRequest, $phrase)
                 ));
 
                 $classification = $requirement->status?->value;
@@ -139,6 +139,19 @@ final class BriefTraceabilityService
                 $content
             ),
         ];
+    }
+
+    private function containsEvidence(string $source, string $phrase): bool
+    {
+        $normalize = static fn (string $value): string =>
+            mb_strtolower(
+                preg_replace('/\\s+/u', ' ', trim($value)) ?? trim($value)
+            );
+
+        $source = $normalize($source);
+        $phrase = $normalize($phrase);
+
+        return $phrase !== '' && str_contains($source, $phrase);
     }
 
     private function generateStatementTraceability(
@@ -219,11 +232,18 @@ final class BriefTraceabilityService
             $traceability = [];
         }
 
+        $validStatementPaths = array_keys($this->extractStatements($content));
         $validMappings = [];
         $invalidReferences = [];
 
         foreach ($traceability as $path => $ids) {
-            if (!is_string($path) || !is_array($ids)) {
+            if (
+                !is_string($path) ||
+                !in_array($path, $validStatementPaths, true) ||
+                !is_array($ids) ||
+                $ids === [] ||
+                count($ids) !== count(array_unique($ids))
+            ) {
                 continue;
             }
 

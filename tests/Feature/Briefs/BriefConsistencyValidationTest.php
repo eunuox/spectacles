@@ -79,6 +79,10 @@ it('detects requirements mapped to conflicting scope categories', function () {
         ]
     );
 
+    $content = $brief->content;
+    $content['scope']['out_of_scope'] = ['Mobile application'];
+    $brief->update(['content' => $content]);
+
     $result = app(BriefConsistencyValidationService::class)
         ->validate($brief);
 
