@@ -45,37 +45,85 @@ final class ExecuteAnalysisAction
                 $requirements = [];
 
                 foreach ($result['requirements'] as $item) {
-                    // Verify the requirement-level source phrase.
-                    if ($item['source_phrase'] !== null) {
-                        $this->evidenceVerifier->verify(
-                            $analysis->source_request,
-                            new EvidenceData(
-                                sourcePhrase: $item['source_phrase'],
-                            )
-                        );
-                    }
+                    /*
+                     * Verify individual evidence entries.
+                     * Unsupported evidence is never persisted.
+                     */
+                    $verifiedEvidence = [];
 
-                    // Verify every individual evidence phrase.
                     foreach ($item['evidence'] as $evidence) {
-                        $this->evidenceVerifier->verify(
-                            $analysis->source_request,
-                            new EvidenceData(
-                                sourcePhrase: $evidence['source_phrase'],
-                                context: $evidence['context'] ?? null,
+                        $evidenceData = new EvidenceData(
+                            sourcePhrase: $evidence['source_phrase'],
+                            context: $evidence['context'] ?? null,
+                        );
+
+                        if (
+                            $this->evidenceVerifier->isVerified(
+                                $analysis->source_request,
+                                $evidenceData
                             )
+                        ) {
+                            $verifiedEvidence[] = $evidence;
+                        }
+                    }
+
+                    /*
+                     * Verify the requirement-level source phrase.
+                     */
+                    $sourcePhrase = $item['source_phrase'];
+
+                    if ($sourcePhrase !== null) {
+                        $sourcePhraseVerified =
+                            $this->evidenceVerifier->isVerified(
+                                $analysis->source_request,
+                                new EvidenceData(
+                                    sourcePhrase: $sourcePhrase
+                                )
+                            );
+
+                        if (! $sourcePhraseVerified) {
+                            $sourcePhrase = null;
+                        }
+                    }
+
+                    $status = $item['status'];
+                    $rationale = $item['rationale'] ?? null;
+
+                    /*
+                     * A confirmed requirement must have a verified
+                     * source phrase and at least one verified evidence entry.
+                     */
+                    if (
+                        $status === 'confirmed' &&
+                        (
+                            $sourcePhrase === null ||
+                            $verifiedEvidence === []
+                        )
+                    ) {
+                        $status = 'unclear';
+
+                        $rationale = trim(
+                            ($rationale ? $rationale . ' ' : '') .
+                            'Original supporting evidence could not be verified verbatim. Manual review required.'
                         );
                     }
 
+                    /*
+                     * Persist the sanitized requirement.
+                     */
                     $requirements[] = $analysis->requirements()->create([
                         'description' => $item['description'],
-                        'status' => $item['status'],
-                        'source_phrase' => $item['source_phrase'],
-                        'rationale' => $item['rationale'] ?? null,
-                        'evidence' => $item['evidence'],
+                        'status' => $status,
+                        'source_phrase' => $sourcePhrase,
+                        'rationale' => $rationale,
+                        'evidence' => $verifiedEvidence,
                         'sort_order' => $item['sort_order'],
                     ]);
                 }
 
+                /*
+                 * Process risk assessments.
+                 */
                 foreach ($result['risk_assessments'] as $risk) {
                     $index = $risk['requirement_index'];
 
@@ -99,6 +147,9 @@ final class ExecuteAnalysisAction
                     ]);
                 }
 
+                /*
+                 * Process clarification questions.
+                 */
                 foreach ($result['clarification_questions'] as $question) {
                     $index = $question['requirement_index'];
 
@@ -112,6 +163,9 @@ final class ExecuteAnalysisAction
                     ]);
                 }
 
+                /*
+                 * Mark analysis as completed.
+                 */
                 $analysis->update([
                     'status' => 'completed',
                     'result_summary' => $result['summary'],
@@ -137,7 +191,9 @@ final class ExecuteAnalysisAction
 
     private function validateResult(array $result): void
     {
-        // Validate required top-level fields.
+        /*
+         * Validate required top-level fields.
+         */
         foreach (
             [
                 'summary',
@@ -146,50 +202,54 @@ final class ExecuteAnalysisAction
                 'clarification_questions',
             ] as $key
         ) {
-            if (!array_key_exists($key, $result)) {
+            if (! array_key_exists($key, $result)) {
                 throw ValidationException::withMessages([
                     'ai_response' => "AI response is missing: {$key}.",
                 ]);
             }
         }
 
-        // Validate top-level data types.
+        /*
+         * Validate top-level data types.
+         */
         if (
-            !is_string($result['summary']) ||
+            ! is_string($result['summary']) ||
             trim($result['summary']) === '' ||
-            !is_array($result['requirements']) ||
-            !array_is_list($result['requirements']) ||
-            !is_array($result['risk_assessments']) ||
-            !array_is_list($result['risk_assessments']) ||
-            !is_array($result['clarification_questions']) ||
-            !array_is_list($result['clarification_questions'])
+            ! is_array($result['requirements']) ||
+            ! array_is_list($result['requirements']) ||
+            ! is_array($result['risk_assessments']) ||
+            ! array_is_list($result['risk_assessments']) ||
+            ! is_array($result['clarification_questions']) ||
+            ! array_is_list($result['clarification_questions'])
         ) {
             throw ValidationException::withMessages([
                 'ai_response' => 'Invalid analysis response structure.',
             ]);
         }
 
-        // Validate requirements and prevent duplicates.
+        /*
+         * Validate requirements and prevent duplicates.
+         */
         $seenDescriptions = [];
 
         foreach ($result['requirements'] as $index => $requirement) {
             if (
-                !is_array($requirement) ||
-                !isset($requirement['description']) ||
-                !is_string($requirement['description']) ||
+                ! is_array($requirement) ||
+                ! isset($requirement['description']) ||
+                ! is_string($requirement['description']) ||
                 trim($requirement['description']) === '' ||
-                !isset($requirement['status']) ||
-                !in_array($requirement['status'], [
+                ! isset($requirement['status']) ||
+                ! in_array($requirement['status'], [
                     'confirmed',
                     'unclear',
                     'missing',
                 ], true) ||
-                !array_key_exists('source_phrase', $requirement) ||
-                !isset($requirement['evidence']) ||
-                !is_array($requirement['evidence']) ||
-                !array_is_list($requirement['evidence']) ||
-                !isset($requirement['sort_order']) ||
-                !is_int($requirement['sort_order']) ||
+                ! array_key_exists('source_phrase', $requirement) ||
+                ! isset($requirement['evidence']) ||
+                ! is_array($requirement['evidence']) ||
+                ! array_is_list($requirement['evidence']) ||
+                ! isset($requirement['sort_order']) ||
+                ! is_int($requirement['sort_order']) ||
                 $requirement['sort_order'] < 0
             ) {
                 throw ValidationException::withMessages([
@@ -211,11 +271,13 @@ final class ExecuteAnalysisAction
 
             $seenDescriptions[$normalizedDescription] = true;
 
-            // Validate source phrase.
+            /*
+             * Validate source phrase structure.
+             */
             if (
                 $requirement['source_phrase'] !== null &&
                 (
-                    !is_string($requirement['source_phrase']) ||
+                    ! is_string($requirement['source_phrase']) ||
                     trim($requirement['source_phrase']) === ''
                 )
             ) {
@@ -225,7 +287,9 @@ final class ExecuteAnalysisAction
                 ]);
             }
 
-            // Missing requirements must not have source evidence.
+            /*
+             * Missing requirements cannot contain source evidence.
+             */
             if (
                 $requirement['status'] === 'missing' &&
                 (
@@ -239,7 +303,10 @@ final class ExecuteAnalysisAction
                 ]);
             }
 
-            // Confirmed requirements must have supporting evidence.
+            /*
+             * Confirmed requirements must initially contain evidence.
+             * Evidence verification happens separately.
+             */
             if (
                 $requirement['status'] === 'confirmed' &&
                 (
@@ -253,12 +320,14 @@ final class ExecuteAnalysisAction
                 ]);
             }
 
-            // Unclear requirements must explain their ambiguity.
+            /*
+             * Unclear requirements must explain their ambiguity.
+             */
             if (
                 $requirement['status'] === 'unclear' &&
                 (
-                    !isset($requirement['rationale']) ||
-                    !is_string($requirement['rationale']) ||
+                    ! isset($requirement['rationale']) ||
+                    ! is_string($requirement['rationale']) ||
                     trim($requirement['rationale']) === ''
                 )
             ) {
@@ -270,7 +339,7 @@ final class ExecuteAnalysisAction
 
             if (
                 isset($requirement['rationale']) &&
-                !is_string($requirement['rationale'])
+                ! is_string($requirement['rationale'])
             ) {
                 throw ValidationException::withMessages([
                     'requirements' =>
@@ -278,16 +347,20 @@ final class ExecuteAnalysisAction
                 ]);
             }
 
-            // Validate individual evidence entries.
-            foreach ($requirement['evidence'] as $evidenceIndex => $evidence) {
+            /*
+             * Validate individual evidence entries.
+             */
+            foreach (
+                $requirement['evidence'] as $evidenceIndex => $evidence
+            ) {
                 if (
-                    !is_array($evidence) ||
-                    !isset($evidence['source_phrase']) ||
-                    !is_string($evidence['source_phrase']) ||
+                    ! is_array($evidence) ||
+                    ! isset($evidence['source_phrase']) ||
+                    ! is_string($evidence['source_phrase']) ||
                     trim($evidence['source_phrase']) === '' ||
                     (
                         isset($evidence['context']) &&
-                        !is_string($evidence['context'])
+                        ! is_string($evidence['context'])
                     )
                 ) {
                     throw ValidationException::withMessages([
@@ -298,12 +371,14 @@ final class ExecuteAnalysisAction
             }
         }
 
-        // Validate risk assessments and requirement references.
+        /*
+         * Validate risk assessments and requirement references.
+         */
         foreach ($result['risk_assessments'] as $index => $risk) {
             if (
-                !is_array($risk) ||
-                !array_key_exists('requirement_index', $risk) ||
-                !(
+                ! is_array($risk) ||
+                ! array_key_exists('requirement_index', $risk) ||
+                ! (
                     $risk['requirement_index'] === null ||
                     (
                         is_int($risk['requirement_index']) &&
@@ -314,23 +389,23 @@ final class ExecuteAnalysisAction
                         )
                     )
                 ) ||
-                !isset($risk['level']) ||
-                !in_array($risk['level'], [
+                ! isset($risk['level']) ||
+                ! in_array($risk['level'], [
                     'low',
                     'medium',
                     'high',
                     'critical',
                 ], true) ||
-                !isset($risk['score']) ||
-                !is_int($risk['score']) ||
+                ! isset($risk['score']) ||
+                ! is_int($risk['score']) ||
                 $risk['score'] < 1 ||
                 $risk['score'] > 100 ||
-                !isset($risk['explanation']) ||
-                !is_string($risk['explanation']) ||
+                ! isset($risk['explanation']) ||
+                ! is_string($risk['explanation']) ||
                 trim($risk['explanation']) === '' ||
                 (
                     isset($risk['mitigation']) &&
-                    !is_string($risk['mitigation'])
+                    ! is_string($risk['mitigation'])
                 )
             ) {
                 throw ValidationException::withMessages([
@@ -340,12 +415,16 @@ final class ExecuteAnalysisAction
             }
         }
 
-        // Validate clarification questions and requirement references.
-        foreach ($result['clarification_questions'] as $index => $question) {
+        /*
+         * Validate clarification questions and requirement references.
+         */
+        foreach (
+            $result['clarification_questions'] as $index => $question
+        ) {
             if (
-                !is_array($question) ||
-                !array_key_exists('requirement_index', $question) ||
-                !(
+                ! is_array($question) ||
+                ! array_key_exists('requirement_index', $question) ||
+                ! (
                     $question['requirement_index'] === null ||
                     (
                         is_int($question['requirement_index']) &&
@@ -356,15 +435,15 @@ final class ExecuteAnalysisAction
                         )
                     )
                 ) ||
-                !isset($question['question']) ||
-                !is_string($question['question']) ||
+                ! isset($question['question']) ||
+                ! is_string($question['question']) ||
                 trim($question['question']) === '' ||
-                !isset($question['priority']) ||
-                !is_int($question['priority']) ||
+                ! isset($question['priority']) ||
+                ! is_int($question['priority']) ||
                 $question['priority'] < 1 ||
                 (
                     isset($question['rationale']) &&
-                    !is_string($question['rationale'])
+                    ! is_string($question['rationale'])
                 )
             ) {
                 throw ValidationException::withMessages([

@@ -22,7 +22,7 @@ final class RequirementClassificationService
             instructions: $this->prompt->instructions(),
             input: $input->sourceRequest,
             options: [
-                'max_output_tokens' => 4000,
+                // Inherits services.adaption.max_output_tokens.
                 'temperature' => 0.2,
             ],
         );

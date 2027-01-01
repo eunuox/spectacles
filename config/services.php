@@ -37,15 +37,19 @@ return [
 
     'adaption' => [
         'api_key' => env('ADAPTION_API_KEY'),
+
         'base_url' => env(
             'AI_BASE_URL',
             'https://api.prod.adaptionlabs.ai/api/v1'
         ),
+
         'model' => env('AI_MODEL', 'qwen3.5-397b'),
+
         'timeout' => (int) env('AI_TIMEOUT', 120),
+
         'max_output_tokens' => (int) env(
             'AI_MAX_OUTPUT_TOKENS',
-            4000
+            32768
         ),
     ],
 
