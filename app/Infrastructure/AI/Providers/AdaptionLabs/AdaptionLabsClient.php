@@ -19,6 +19,19 @@ final class AdaptionLabsClient implements LLMClientInterface
         array $options = [],
     ): array {
         try {
+            // Resolve output limit from explicit options first,
+            // then fall back to Laravel application configuration.
+            $maxOutputTokens = (int) (
+                $options['max_output_tokens']
+                ?? config('services.adaption.max_output_tokens', 32768)
+            );
+
+            $maxOutputTokens = max(1, $maxOutputTokens);
+
+            $temperature = (float) (
+                $options['temperature'] ?? 0.2
+            );
+
             $response = Http::baseUrl($this->config->baseUrl)
                 ->withToken($this->config->apiKey)
                 ->acceptJson()
@@ -38,12 +51,14 @@ final class AdaptionLabsClient implements LLMClientInterface
                         ],
                     ],
 
-                    // Disable reasoning-token generation.
                     'reasoning_effort' => 'none',
 
-                    'max_tokens' => $options['max_output_tokens'] ?? 1024,
-                    'temperature' => $options['temperature'] ?? 0.2,
+                    'max_tokens' => $maxOutputTokens,
+
+                    'temperature' => $temperature,
+
                     'stream' => false,
+
                     'store' => false,
                 ]);
 
@@ -60,16 +75,29 @@ final class AdaptionLabsClient implements LLMClientInterface
 
             if (
                 !is_array($data) ||
-                !isset($data['choices'][0]['message']['content'])
+                !isset($data['choices'][0]['message'])
             ) {
                 throw new AIProviderException(
                     'Adaption Labs returned an invalid chat completion.'
                 );
             }
 
-            if ($data['choices'][0]['finish_reason'] === 'length') {
+            $choice = $data['choices'][0];
+
+            $finishReason = $choice['finish_reason'] ?? null;
+
+            if ($finishReason === 'length') {
                 throw new AIProviderException(
-                    'AI response reached the output-token limit.'
+                    "AI response reached the output-token limit "
+                    . "({$maxOutputTokens} tokens)."
+                );
+            }
+
+            $content = $choice['message']['content'] ?? null;
+
+            if (!is_string($content) || trim($content) === '') {
+                throw new AIProviderException(
+                    'Adaption Labs returned an empty AI response.'
                 );
             }
 

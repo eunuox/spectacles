@@ -24,7 +24,8 @@ class ProjectBriefCompositionService
                 JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT
             ),
             options: [
-                'max_output_tokens' => 4000,
+                // Uses services.adaption.max_output_tokens
+                // through AdaptionLabsClient.
                 'temperature' => 0.2,
             ],
         );
