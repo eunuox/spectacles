@@ -29,6 +29,7 @@ final class GenerateBriefAction
         ]);
 
         $analysisResult = [
+            'source_request' => $analysis->source_request,
             'summary' => $analysis->result_summary,
             'requirements' => $analysis->requirements->toArray(),
             'risk_assessments' => $analysis->riskAssessments->toArray(),

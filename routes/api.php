@@ -28,4 +28,8 @@ Route::prefix('v1')->group(function () {
         'update'
     ]);
 
+    Route::post('/briefs/{brief}/validate', [
+        BriefController::class,
+        'validate',
+    ]);
 });
