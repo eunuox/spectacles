@@ -1,201 +1,199 @@
-
 <?php
 
 use App\Application\Actions\Analysis\ExecuteAnalysisAction;
+use App\Domain\Evidence\Services\EvidenceVerificationService;
+use App\Domain\Requirements\Services\RequirementClassificationService;
+use App\Exceptions\EvidenceVerificationException;
 use App\Infrastructure\AI\Contracts\LLMClientInterface;
 use App\Models\Analysis;
 use Illuminate\Validation\ValidationException;
 
-beforeEach(function () {
-    $this->analysis = Analysis::create([
-        'source_request' => 'Build a website with user authentication and payment integration.',
-        'status' => 'pending',
-    ]);
-});
-
-/*
-|--------------------------------------------------------------------------
-| Test Data
-|--------------------------------------------------------------------------
-*/
-
-function validAnalysisResponse(array $overrides = []): array
+function analysisTestResponse(array $overrides = []): array
 {
-    return array_replace_recursive([
-        'summary' => 'Project requirements analysed successfully.',
-
+    return array_replace([
+        'summary' => 'A customer portal with shipment tracking.',
         'requirements' => [
             [
-                'description' => 'Implement user authentication.',
+                'description' => 'Implement shipment tracking.',
                 'status' => 'confirmed',
-                'source_phrase' => 'user authentication',
-                'rationale' => 'Explicitly requested.',
+                'source_phrase' => 'track shipments',
+                'rationale' => null,
                 'evidence' => [
                     [
-                        'source_phrase' => 'user authentication',
+                        'source_phrase' => 'track shipments',
                         'context' => null,
                     ],
                 ],
                 'sort_order' => 0,
             ],
-            [
-                'description' => 'Implement payment integration.',
-                'status' => 'unclear',
-                'source_phrase' => 'payment integration',
-                'rationale' => 'Payment provider is unspecified.',
-                'evidence' => [
-                    [
-                        'source_phrase' => 'payment integration',
-                        'context' => null,
-                    ],
-                ],
-                'sort_order' => 1,
-            ],
         ],
-
         'risk_assessments' => [],
-
-        'clarification_questions' => [
-            [
-                'requirement_index' => 1,
-                'question' => 'Which payment gateway should be integrated?',
-                'rationale' => 'The payment provider is unspecified.',
-                'priority' => 1,
-            ],
-        ],
+        'clarification_questions' => [],
     ], $overrides);
 }
 
-/*
-|--------------------------------------------------------------------------
-| Mock AI Client
-|--------------------------------------------------------------------------
-*/
-
-function mockClassificationService(array $response): void
+function mockAnalysisLLMResponse(array $response): void
 {
-    $mock = Mockery::mock(LLMClientInterface::class);
+    $client = Mockery::mock(LLMClientInterface::class);
 
-    $mock->shouldReceive('generate')
+    $client->shouldReceive('generate')
         ->once()
         ->andReturn([
             'choices' => [
                 [
                     'message' => [
-                        'content' => json_encode(
-                            $response,
-                            JSON_THROW_ON_ERROR
-                        ),
+                        'content' => json_encode($response),
                     ],
                 ],
             ],
         ]);
 
-    app()->instance(LLMClientInterface::class, $mock);
+    app()->instance(LLMClientInterface::class, $client);
 }
 
-/*
-|--------------------------------------------------------------------------
-| Clarification Mapping Tests
-|--------------------------------------------------------------------------
-*/
-
-it('maps clarification questions to the correct requirement', function () {
-    mockClassificationService(validAnalysisResponse());
-
-    $result = app(ExecuteAnalysisAction::class)
-        ->execute($this->analysis);
-
-    $requirement = $result->requirements->get(1);
-    $question = $result->clarificationQuestions->first();
-
-    expect($question->requirement_id)
-        ->toBe($requirement->id)
-        ->and($question->question)
-        ->toBe('Which payment gateway should be integrated?')
-        ->and($result->status)
-        ->toBe('completed');
+beforeEach(function () {
+    $this->analysis = Analysis::create([
+        'source_request' => 'Build a customer portal. Users must track shipments.',
+        'status' => 'pending',
+    ]);
 });
 
-it('allows project-wide clarification questions without a requirement association', function () {
-    mockClassificationService(
-        validAnalysisResponse([
-            'clarification_questions' => [
-                [
-                    'requirement_index' => null,
-                    'question' => 'What is the expected project deadline?',
-                    'rationale' => 'The overall timeline is unspecified.',
-                    'priority' => 1,
-                ],
-            ],
-        ])
-    );
+it('persists verified requirements and completes the analysis', function () {
+    mockAnalysisLLMResponse(analysisTestResponse());
 
-    $result = app(ExecuteAnalysisAction::class)
-        ->execute($this->analysis);
+    $result = app(ExecuteAnalysisAction::class)->execute($this->analysis);
 
-    $question = $result->clarificationQuestions->first();
+    expect($result->status)->toBe('completed')
+        ->and($result->requirements)->toHaveCount(1)
+        ->and($result->requirements->first()->source_phrase)
+        ->toBe('track shipments');
 
-    expect($question->requirement_id)->toBeNull()
-        ->and($question->question)
-        ->toBe('What is the expected project deadline?');
+    $this->assertDatabaseHas('requirements', [
+        'analysis_id' => $this->analysis->id,
+        'description' => 'Implement shipment tracking.',
+        'status' => 'confirmed',
+    ]);
 });
 
-it('maps multiple clarification questions to their respective requirements', function () {
-    mockClassificationService(
-        validAnalysisResponse([
-            'clarification_questions' => [
-                [
-                    'requirement_index' => 0,
-                    'question' => 'Should authentication support social login?',
-                    'rationale' => 'Authentication methods are unspecified.',
-                    'priority' => 1,
-                ],
-                [
-                    'requirement_index' => 1,
-                    'question' => 'Which payment gateway should be used?',
-                    'rationale' => 'Payment provider is unspecified.',
-                    'priority' => 2,
-                ],
-            ],
-        ])
-    );
+it('rejects fabricated evidence', function () {
+    $response = analysisTestResponse();
 
-    $result = app(ExecuteAnalysisAction::class)
-        ->execute($this->analysis);
+    $response['requirements'][0]['source_phrase'] =
+        'fabricated shipment phrase';
 
-    $questions = $result->clarificationQuestions;
+    $response['requirements'][0]['evidence'] = [
+        [
+            'source_phrase' => 'fabricated shipment phrase',
+            'context' => null,
+        ],
+    ];
 
-    expect($questions)->toHaveCount(2)
-        ->and($questions[0]->requirement_id)
+    mockAnalysisLLMResponse($response);
+
+    expect(fn () => app(ExecuteAnalysisAction::class)->execute($this->analysis))
+        ->toThrow(EvidenceVerificationException::class);
+
+    expect($this->analysis->fresh()->status)->toBe('failed');
+
+    $this->assertDatabaseCount('requirements', 0);
+});
+
+it('rejects confirmed requirements without supporting evidence', function () {
+    $response = analysisTestResponse();
+
+    $response['requirements'][0]['source_phrase'] = null;
+    $response['requirements'][0]['evidence'] = [];
+
+    mockAnalysisLLMResponse($response);
+
+    expect(fn () => app(ExecuteAnalysisAction::class)->execute($this->analysis))
+        ->toThrow(ValidationException::class);
+
+    expect($this->analysis->fresh()->status)->toBe('failed');
+});
+
+it('rejects missing requirements containing source evidence', function () {
+    $response = analysisTestResponse();
+
+    $response['requirements'][0]['status'] = 'missing';
+    $response['requirements'][0]['source_phrase'] = null;
+    $response['requirements'][0]['evidence'] = [
+        [
+            'source_phrase' => 'track shipments',
+            'context' => null,
+        ],
+    ];
+
+    mockAnalysisLLMResponse($response);
+
+    expect(fn () => app(ExecuteAnalysisAction::class)->execute($this->analysis))
+        ->toThrow(ValidationException::class);
+});
+
+it('stores clarification questions with valid requirement references', function () {
+    $response = analysisTestResponse();
+
+    $response['clarification_questions'] = [
+        [
+            'requirement_index' => 0,
+            'question' => 'Which shipment carriers should be supported?',
+            'rationale' => 'The supported carriers are unspecified.',
+            'priority' => 1,
+        ],
+        [
+            'requirement_index' => null,
+            'question' => 'Is there an expected launch date?',
+            'rationale' => 'No launch date was provided.',
+            'priority' => 2,
+        ],
+    ];
+
+    mockAnalysisLLMResponse($response);
+
+    $result = app(ExecuteAnalysisAction::class)->execute($this->analysis);
+
+    expect($result->clarificationQuestions)->toHaveCount(2)
+        ->and($result->clarificationQuestions[0]->requirement_id)
         ->toBe($result->requirements[0]->id)
-        ->and($questions[1]->requirement_id)
-        ->toBe($result->requirements[1]->id);
+        ->and($result->clarificationQuestions[1]->requirement_id)
+        ->toBeNull();
 });
 
-it('rejects clarification questions referencing an invalid requirement index', function () {
-    mockClassificationService(
-        validAnalysisResponse([
-            'clarification_questions' => [
-                [
-                    'requirement_index' => 99,
-                    'question' => 'Invalid association?',
-                    'rationale' => 'Testing invalid index.',
-                    'priority' => 1,
-                ],
-            ],
-        ])
-    );
+it('rejects clarification questions referencing nonexistent requirements', function () {
+    $response = analysisTestResponse();
 
-    expect(
-        fn () => app(ExecuteAnalysisAction::class)
-            ->execute($this->analysis)
-    )->toThrow(ValidationException::class);
+    $response['clarification_questions'] = [
+        [
+            'requirement_index' => 5,
+            'question' => 'Which carriers should be supported?',
+            'rationale' => 'Carrier requirements are unclear.',
+            'priority' => 1,
+        ],
+    ];
 
-    expect($this->analysis->fresh()->status)
-        ->toBe('failed')
-        ->and($this->analysis->requirements()->count())
-        ->toBe(0)
-        ->and($this->analysis->clarificationQuestions()->count())
-        ->toBe(0);
+    mockAnalysisLLMResponse($response);
+
+    expect(fn () => app(ExecuteAnalysisAction::class)->execute($this->analysis))
+        ->toThrow(ValidationException::class);
+
+    expect($this->analysis->fresh()->status)->toBe('failed');
+});
+
+it('rejects risk assessments referencing nonexistent requirements', function () {
+    $response = analysisTestResponse();
+
+    $response['risk_assessments'] = [
+        [
+            'requirement_index' => 5,
+            'level' => 'high',
+            'score' => 80,
+            'explanation' => 'The requirement is risky.',
+            'mitigation' => 'Review the requirement.',
+        ],
+    ];
+
+    mockAnalysisLLMResponse($response);
+
+    expect(fn () => app(ExecuteAnalysisAction::class)->execute($this->analysis))
+        ->toThrow(ValidationException::class);
 });

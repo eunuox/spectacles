@@ -45,6 +45,17 @@ final class ExecuteAnalysisAction
                 $requirements = [];
 
                 foreach ($result['requirements'] as $item) {
+                    // Verify the requirement-level source phrase.
+                    if ($item['source_phrase'] !== null) {
+                        $this->evidenceVerifier->verify(
+                            $analysis->source_request,
+                            new EvidenceData(
+                                sourcePhrase: $item['source_phrase'],
+                            )
+                        );
+                    }
+
+                    // Verify every individual evidence phrase.
                     foreach ($item['evidence'] as $evidence) {
                         $this->evidenceVerifier->verify(
                             $analysis->source_request,
@@ -58,7 +69,7 @@ final class ExecuteAnalysisAction
                     $requirements[] = $analysis->requirements()->create([
                         'description' => $item['description'],
                         'status' => $item['status'],
-                        'source_phrase' => $item['source_phrase'] ?? null,
+                        'source_phrase' => $item['source_phrase'],
                         'rationale' => $item['rationale'] ?? null,
                         'evidence' => $item['evidence'],
                         'sort_order' => $item['sort_order'],
@@ -67,16 +78,6 @@ final class ExecuteAnalysisAction
 
                 foreach ($result['risk_assessments'] as $risk) {
                     $index = $risk['requirement_index'];
-
-                    if (
-                        $index !== null &&
-                        !array_key_exists($index, $requirements)
-                    ) {
-                        throw ValidationException::withMessages([
-                            'risk_assessments' =>
-                                "Risk references invalid requirement index: {$index}.",
-                        ]);
-                    }
 
                     $assessment = $this->riskService->assess(
                         new RiskAssessmentData(
@@ -100,16 +101,6 @@ final class ExecuteAnalysisAction
 
                 foreach ($result['clarification_questions'] as $question) {
                     $index = $question['requirement_index'];
-
-                    if (
-                        $index !== null &&
-                        !array_key_exists($index, $requirements)
-                    ) {
-                        throw ValidationException::withMessages([
-                            'clarification_questions' =>
-                                "Clarification question references invalid requirement index: {$index}.",
-                        ]);
-                    }
 
                     $analysis->clarificationQuestions()->create([
                         'requirement_id' => $index !== null
@@ -146,19 +137,23 @@ final class ExecuteAnalysisAction
 
     private function validateResult(array $result): void
     {
-        foreach ([
-            'summary',
-            'requirements',
-            'risk_assessments',
-            'clarification_questions',
-        ] as $key) {
+        // Validate required top-level fields.
+        foreach (
+            [
+                'summary',
+                'requirements',
+                'risk_assessments',
+                'clarification_questions',
+            ] as $key
+        ) {
             if (!array_key_exists($key, $result)) {
                 throw ValidationException::withMessages([
-                    'ai_response' => "AI response is missing: {$key}",
+                    'ai_response' => "AI response is missing: {$key}.",
                 ]);
             }
         }
 
+        // Validate top-level data types.
         if (
             !is_string($result['summary']) ||
             trim($result['summary']) === '' ||
@@ -174,6 +169,9 @@ final class ExecuteAnalysisAction
             ]);
         }
 
+        // Validate requirements and prevent duplicates.
+        $seenDescriptions = [];
+
         foreach ($result['requirements'] as $index => $requirement) {
             if (
                 !is_array($requirement) ||
@@ -186,11 +184,13 @@ final class ExecuteAnalysisAction
                     'unclear',
                     'missing',
                 ], true) ||
+                !array_key_exists('source_phrase', $requirement) ||
                 !isset($requirement['evidence']) ||
                 !is_array($requirement['evidence']) ||
                 !array_is_list($requirement['evidence']) ||
                 !isset($requirement['sort_order']) ||
-                !is_int($requirement['sort_order'])
+                !is_int($requirement['sort_order']) ||
+                $requirement['sort_order'] < 0
             ) {
                 throw ValidationException::withMessages([
                     'requirements' =>
@@ -198,16 +198,87 @@ final class ExecuteAnalysisAction
                 ]);
             }
 
-            if (
-                $requirement['status'] === 'missing' &&
-                $requirement['evidence'] !== []
-            ) {
+            $normalizedDescription = mb_strtolower(
+                trim($requirement['description'])
+            );
+
+            if (isset($seenDescriptions[$normalizedDescription])) {
                 throw ValidationException::withMessages([
                     'requirements' =>
-                        "Missing requirement at index {$index} cannot contain evidence.",
+                        "Duplicate requirement description at index {$index}.",
                 ]);
             }
 
+            $seenDescriptions[$normalizedDescription] = true;
+
+            // Validate source phrase.
+            if (
+                $requirement['source_phrase'] !== null &&
+                (
+                    !is_string($requirement['source_phrase']) ||
+                    trim($requirement['source_phrase']) === ''
+                )
+            ) {
+                throw ValidationException::withMessages([
+                    'requirements' =>
+                        "Invalid source phrase at requirement index {$index}.",
+                ]);
+            }
+
+            // Missing requirements must not have source evidence.
+            if (
+                $requirement['status'] === 'missing' &&
+                (
+                    $requirement['source_phrase'] !== null ||
+                    $requirement['evidence'] !== []
+                )
+            ) {
+                throw ValidationException::withMessages([
+                    'requirements' =>
+                        "Missing requirement at index {$index} cannot contain source evidence.",
+                ]);
+            }
+
+            // Confirmed requirements must have supporting evidence.
+            if (
+                $requirement['status'] === 'confirmed' &&
+                (
+                    $requirement['source_phrase'] === null ||
+                    $requirement['evidence'] === []
+                )
+            ) {
+                throw ValidationException::withMessages([
+                    'requirements' =>
+                        "Confirmed requirement at index {$index} must contain supporting evidence.",
+                ]);
+            }
+
+            // Unclear requirements must explain their ambiguity.
+            if (
+                $requirement['status'] === 'unclear' &&
+                (
+                    !isset($requirement['rationale']) ||
+                    !is_string($requirement['rationale']) ||
+                    trim($requirement['rationale']) === ''
+                )
+            ) {
+                throw ValidationException::withMessages([
+                    'requirements' =>
+                        "Unclear requirement at index {$index} must explain its ambiguity.",
+                ]);
+            }
+
+            if (
+                isset($requirement['rationale']) &&
+                !is_string($requirement['rationale'])
+            ) {
+                throw ValidationException::withMessages([
+                    'requirements' =>
+                        "Invalid rationale at requirement index {$index}.",
+                ]);
+            }
+
+            // Validate individual evidence entries.
             foreach ($requirement['evidence'] as $evidenceIndex => $evidence) {
                 if (
                     !is_array($evidence) ||
@@ -227,6 +298,7 @@ final class ExecuteAnalysisAction
             }
         }
 
+        // Validate risk assessments and requirement references.
         foreach ($result['risk_assessments'] as $index => $risk) {
             if (
                 !is_array($risk) ||
@@ -268,6 +340,7 @@ final class ExecuteAnalysisAction
             }
         }
 
+        // Validate clarification questions and requirement references.
         foreach ($result['clarification_questions'] as $index => $question) {
             if (
                 !is_array($question) ||

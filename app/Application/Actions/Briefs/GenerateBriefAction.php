@@ -3,6 +3,7 @@
 namespace App\Application\Actions\Briefs;
 
 use App\Domain\Briefs\Services\ProjectBriefCompositionService;
+use App\Exceptions\BriefNotReadyException;
 use App\Models\Analysis;
 use App\Models\Brief;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,7 @@ final class GenerateBriefAction
     public function execute(Analysis $analysis): Brief
     {
         if ($analysis->status !== 'completed') {
-            throw new \InvalidArgumentException(
+            throw new BriefNotReadyException(
                 'A brief can only be generated from a completed analysis.'
             );
         }

@@ -21,9 +21,9 @@ final class AnalysisController extends Controller
         );
 
         return response()->json([
-            'message' => 'Analysis completed successfully.',
+            'message' => 'Analysis queued successfully.',
             'data' => $analysis,
-        ], 201);
+        ], 202);
     }
 
     public function show(
